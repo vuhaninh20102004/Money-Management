@@ -1,3 +1,8 @@
+import fs from "node:fs";
+if (fs.existsSync(".env.local")) {
+  process.loadEnvFile(".env.local");
+}
+
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {

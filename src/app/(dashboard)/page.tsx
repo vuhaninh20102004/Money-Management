@@ -1,4 +1,4 @@
-import React, { Suspense } from "react";
+import React from "react";
 import { connection } from "next/server";
 import {
   comparePeriods,
@@ -11,7 +11,6 @@ import {
   DashboardClient,
   type DashboardInitialPayload,
 } from "@/components/dashboard/DashboardClient";
-import { Skeleton } from "@/components/ui/skeleton";
 
 async function loadInitialDashboardData(): Promise<DashboardInitialPayload> {
   await connection();
@@ -108,28 +107,9 @@ async function loadInitialDashboardData(): Promise<DashboardInitialPayload> {
   }
 }
 
-async function DashboardDataSection() {
+export const dynamic = "force-dynamic";
+
+export default async function DashboardHomePage() {
   const initialData = await loadInitialDashboardData();
   return <DashboardClient initialData={initialData} />;
-}
-
-export default function DashboardHomePage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-            <Skeleton className="h-28 rounded-xl" />
-            <Skeleton className="h-28 rounded-xl" />
-            <Skeleton className="h-28 rounded-xl" />
-            <Skeleton className="h-28 rounded-xl" />
-          </div>
-          <Skeleton className="h-32 rounded-xl" />
-          <Skeleton className="h-64 rounded-xl" />
-        </div>
-      }
-    >
-      <DashboardDataSection />
-    </Suspense>
-  );
 }

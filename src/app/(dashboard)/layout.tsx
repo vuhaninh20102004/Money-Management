@@ -1,30 +1,18 @@
-import React, { Suspense } from "react";
-import { getAuthenticatedOwner } from "@/lib/auth";
+import React from "react";
+import { getAllowedOwnerEmail } from "@/lib/env";
 import { AiDrawerProvider } from "@/components/ai/ai-drawer-context";
 import { AppShell } from "@/components/layout/AppShell";
-
-async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
-  const { owner } = await getAuthenticatedOwner();
-
-  return <AppShell ownerEmail={owner?.email ?? null}>{children}</AppShell>;
-}
 
 export default function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const ownerEmail = getAllowedOwnerEmail() || null;
+
   return (
     <AiDrawerProvider>
-      <Suspense
-        fallback={
-          <div className="min-h-screen flex items-center justify-center bg-background text-xs text-muted-foreground">
-            Đang tải không gian làm việc BankPulse...
-          </div>
-        }
-      >
-        <AuthenticatedShell>{children}</AuthenticatedShell>
-      </Suspense>
+      <AppShell ownerEmail={ownerEmail}>{children}</AppShell>
     </AiDrawerProvider>
   );
 }

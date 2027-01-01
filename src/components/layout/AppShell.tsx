@@ -71,6 +71,13 @@ export function AppShell({
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
   const { openDrawer } = useAiDrawer();
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const isDark = mounted && resolvedTheme === "dark";
 
   function isActive(href: string): boolean {
     if (href === "/") return pathname === "/";
@@ -160,11 +167,9 @@ export function AppShell({
               variant="outline"
               size="sm"
               className="flex-1 text-xs"
-              onClick={() =>
-                setTheme(resolvedTheme === "dark" ? "light" : "dark")
-              }
+              onClick={() => setTheme(isDark ? "light" : "dark")}
             >
-              {resolvedTheme === "dark" ? (
+              {isDark ? (
                 <>
                   <Sun className="size-3.5" />
                   Sáng
@@ -220,12 +225,10 @@ export function AppShell({
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={() =>
-              setTheme(resolvedTheme === "dark" ? "light" : "dark")
-            }
+            onClick={() => setTheme(isDark ? "light" : "dark")}
             aria-label="Đổi giao diện sáng/tối"
           >
-            {resolvedTheme === "dark" ? (
+            {isDark ? (
               <Sun className="size-4" />
             ) : (
               <Moon className="size-4" />
