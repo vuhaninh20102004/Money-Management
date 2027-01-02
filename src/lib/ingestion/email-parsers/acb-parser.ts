@@ -31,16 +31,23 @@ export function htmlToReadableText(html: string): string {
     .trim();
 }
 
+function stripGmailBoldAsterisks(text: string): string {
+  // Gmail getPlainBody() converts <b>value</b> to *value* (may wrap across a single newline at ~72 chars).
+  // Unwrap paired bold markers without crossing blank lines or touching masked digits like `432***8037`.
+  return text.replace(
+    /\*(?!\s|\*)((?:(?!\n\s*\n)[^*]){1,300}?)(?<!\s|\*)\*/g,
+    "$1"
+  );
+}
+
 function getEffectiveEmailBody(payload: RawEmailWebhook): string {
-  const plain = payload.textBody?.trim() ?? "";
+  const plain = stripGmailBoldAsterisks(payload.textBody?.trim() ?? "");
   const htmlConverted = payload.htmlBody ? htmlToReadableText(payload.htmlBody) : "";
 
-  if (plain && htmlConverted) {
-    return plain.length >= htmlConverted.length * 0.5
-      ? plain
-      : `${plain}\n${htmlConverted}`;
+  if (plain) {
+    return plain;
   }
-  return plain || htmlConverted;
+  return htmlConverted;
 }
 
 function stripDiacriticsLower(text: string): string {
@@ -80,9 +87,10 @@ function extractAmountAndDirection(body: string): {
       normalized
     );
 
-  // 1. Inline credit/debit pattern: "vua ghi co +500,000 VND" | "ghi no -1,250,000.00 VND" | "phat sinh +1.500.000 VND"
+  // 1. Inline credit/debit pattern:
+  //    "vua ghi co +500,000 VND" | "Giao dịch mới nhất:Ghi có +10,000.00 VND" | "Latest transaction: Credit +10,000.00 VND"
   const inlineMatch = body.match(
-    /(?:ghi\s*c[oó]|ghi\s*n[oợ]|tr[ií]ch\s*n[oợ]|giao\s*d[iị]ch|ph[aá]t\s*sinh|GD)\s*[:#]?\s*([+\-])\s*([0-9][0-9.,]*)\s*(?:VND|VNĐ|đ)\b/i
+    /(?:ghi\s*c[oó]|ghi\s*n[oợ]|tr[ií]ch\s*n[oợ]|credit|debit|giao\s*d[iị]ch|ph[aá]t\s*sinh|GD)\s*[:#]?\s*([+\-])\s*([0-9][0-9.,]*)\s*(?:VND|VNĐ|đ)\b/i
   );
   if (inlineMatch) {
     const sign = inlineMatch[1];
@@ -156,13 +164,23 @@ function extractAmountAndDirection(body: string): {
 
 function extractBalanceAfter(body: string): bigint | null {
   const balanceMatch = body.match(
-    /(?:S[oố]\s*d[uư](?:\s*kh[aả]\s*d[uụ]ng|\s*m[oớ]i|\s*hi[eệ]n\s*t[aạ]i)?|So\s*du(?:\s*kha\s*dung|\s*moi)?|Available\s*balance|New\s*balance)(?:\s*\/\s*(?:Available\s*balance|New\s*balance))?\s*[:#]?\s*([+\-]?\s*[0-9][0-9.,]*)\s*(?:VND|VNĐ|đ)?/i
+    /(?:S[oố]\s*d[uư](?:\s*m[oớ]i\s*c[uủ]a\s*t[aà]i\s*kho[aả]n(?:\s*tr[eê]n)?(?:\s*l[aà])?|\s*kh[aả]\s*d[uụ]ng|\s*m[oớ]i|\s*hi[eệ]n\s*t[aạ]i)?|So\s*du(?:\s*moi\s*cua\s*tai\s*khoan(?:\s*tren)?(?:\s*la)?|\s*kha\s*dung|\s*moi)?|Updated\s*account\s*balance|Available\s*balance|New\s*balance)(?:\s*\/\s*(?:Available\s*balance|New\s*balance|Updated\s*account\s*balance))?\s*[:#]?\s*([+\-]?\s*[0-9][0-9.,]*)\s*(?:VND|VNĐ|đ)?/i
   );
   if (!balanceMatch?.[1]) return null;
   return tryParseVndToBigInt(balanceMatch[1]);
 }
 
 function extractOccurredAt(body: string, fallbackReceivedAt?: string | null): Date {
+  // Real ACB ONE transaction timestamp inside description: DDMMYY-HH:mm:ss (e.g. "020127-20:17:14")
+  const acbCompactMatch = body.match(
+    /\b(\d{2})(\d{2})(\d{2})-(\d{2}:\d{2}:\d{2})\b/
+  );
+  if (acbCompactMatch) {
+    const [, dd, mm, yy, timeStr] = acbCompactMatch;
+    const parsedCompact = parseVnBankDateTime(`${dd}/${mm}/20${yy} ${timeStr}`);
+    if (parsedCompact) return parsedCompact;
+  }
+
   const timestampPatterns = [
     // "luc 11:08 02/07/2026" or "lúc 14:35:12 15/08/2026"
     /(?:l[uú]c|v[aà]o(?:\s*l[uú]c)?)\s+(\d{1,2}:\d{2}(?::\d{2})?\s+\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i,
@@ -199,6 +217,10 @@ function extractReferenceCode(body: string): string | null {
   if (labeledRef?.[1]) {
     return labeledRef[1].trim();
   }
+  const inlineGdRef = body.match(/\bGD\s+([A-Z0-9]{10,24})\b/i);
+  if (inlineGdRef?.[1]) {
+    return inlineGdRef[1].trim();
+  }
   return null;
 }
 
@@ -226,8 +248,12 @@ function extractDescription(body: string): string {
       }
     }
 
-    // Collapse internal newlines to space and trim trailing dot
-    raw = raw.replace(/\s+/g, " ").replace(/\.$/, "").trim();
+    // Collapse internal newlines to space and trim wrapping asterisks / trailing dot
+    raw = raw
+      .replace(/\s+/g, " ")
+      .replace(/^\*+/, "")
+      .replace(/[*.]+$/, "")
+      .trim();
   }
 
   return raw || "Giao dịch ACB ONE";
@@ -241,7 +267,7 @@ export const acbEmailParser: EmailBankParser = {
     const fromLower = payload.from.toLowerCase();
     return (
       fromLower.includes(ACB_SENDER_EMAIL) ||
-      fromLower.endsWith("@acb.com.vn")
+      /@acb\.com\.vn\b/.test(fromLower)
     );
   },
 

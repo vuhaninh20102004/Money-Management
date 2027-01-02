@@ -119,6 +119,48 @@ describe("ACB ONE Email Parser & Registry (mailalert@acb.com.vn)", () => {
     expect(parsed!.rawContent).toBe("Thanh toan dich vu GrabFood GD 998172");
   });
 
+  it("parses real-world Gmail ACB-Dich vu bao so du tu dong email with bold asterisks", () => {
+    const payload: RawEmailWebhook = {
+      messageId: "1a2d68ed8b8caaf8",
+      from: "<mailalert@acb.com.vn>",
+      subject: "ACB-Dich vu bao so du tu dong",
+      receivedAt: "2027-01-02T13:20:10.000Z",
+      textBody: [
+        "Kính gửi Quý khách hàng.",
+        "",
+        "ACB trân trọng thông báo tài khoản *43218037* của Quý khách đã thay đổi số",
+        "dư như sau:",
+        "Số dư mới của tài khoản trên là: *21,507,928.00 VND* tính đến *02/01/2027*.",
+        "Giao dịch mới nhất:Ghi có *+10,000.00 VND*.",
+        "Nội dung giao dịch: *VU XUAN THUY CHUYEN TIEN GD 7002MSCBS2AGXQFK",
+        "020127-20:17:14*.",
+        "",
+        "Cảm ơn Quý khách hàng đã sử dụng Sản phẩm/ Dịch vụ của ACB.",
+        "Trân trọng.",
+        "------------------------------------------------------------------",
+        "Dear Customers,",
+        "Updated account balance: *21,507,928.00 VND* up to *02/01/2027*.",
+        "Latest transaction: Credit *+10,000.00 VND*.",
+        "Content: *VU XUAN THUY CHUYEN TIEN GD 7002MSCBS2AGXQFK 020127-20:17:14*.",
+      ].join("\n"),
+      htmlBody: null,
+    };
+
+    const { parser, parsed } = parseBankEmailWithRegistry(payload);
+    expect(parser?.bankCode).toBe("ACB");
+    expect(parsed).not.toBeNull();
+    expect(parsed!.accountNumber).toBe("43218037");
+    expect(parsed!.direction).toBe("in");
+    expect(parsed!.amountVnd).toBe(10_000n);
+    expect(parsed!.balanceAfterVnd).toBe(21_507_928n);
+    expect(parsed!.referenceCode).toBe("7002MSCBS2AGXQFK");
+    expect(parsed!.rawContent).toBe(
+      "VU XUAN THUY CHUYEN TIEN GD 7002MSCBS2AGXQFK 020127-20:17:14"
+    );
+    // 20:17:14 UTC+7 == 13:17:14 UTC
+    expect(parsed!.occurredAt.toISOString()).toBe("2027-01-02T13:17:14.000Z");
+  });
+
   it("returns null for non-transaction OTP or promotional ACB emails", () => {
     const otpPayload: RawEmailWebhook = {
       messageId: "otp-123",
