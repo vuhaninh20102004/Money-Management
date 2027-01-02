@@ -4,6 +4,7 @@ import React from "react";
 import { Filter, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAiDrawer } from "@/components/ai/ai-drawer-context";
+import { formatIsoToVnDate } from "@/components/dashboard/VnDatePicker";
 
 interface SelectionSummaryBannerProps {
   dateFrom: string | null;
@@ -32,8 +33,8 @@ export function SelectionSummaryBanner({
   const rangeText =
     dateFrom && dateTo
       ? dateFrom === dateTo
-        ? `ngày ${dateFrom}`
-        : `${dateFrom} → ${dateTo}`
+        ? `ngày ${formatIsoToVnDate(dateFrom)}`
+        : `${formatIsoToVnDate(dateFrom)} → ${formatIsoToVnDate(dateTo)}`
       : "toàn bộ lịch sử";
 
   function handleAskAiForSelection() {

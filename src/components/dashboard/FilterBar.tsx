@@ -3,7 +3,6 @@
 import React from "react";
 import {
   CalendarDays,
-  Plus,
   RotateCcw,
   Search,
   Zap,
@@ -12,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { VnDatePicker } from "@/components/dashboard/VnDatePicker";
 import type { DatePreset } from "@/lib/timezone";
 
 export interface DashboardFilterState {
@@ -42,7 +42,6 @@ interface FilterBarProps {
   onPresetChange: (preset: DatePreset | "custom" | "all") => void;
   onPatchFilters: (patch: Partial<DashboardFilterState>) => void;
   onResetFilters: () => void;
-  onOpenManualModal: () => void;
   onSimulateAcbWebhook: () => void;
 }
 
@@ -67,7 +66,6 @@ export function FilterBar({
   onPresetChange,
   onPatchFilters,
   onResetFilters,
-  onOpenManualModal,
   onSimulateAcbWebhook,
 }: FilterBarProps) {
   return (
@@ -102,8 +100,8 @@ export function FilterBar({
           </Button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {enableDevSimulator && (
+        {enableDevSimulator && (
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               size="sm"
@@ -115,40 +113,22 @@ export function FilterBar({
               <Zap className="size-3.5" />
               {simulating ? "Đang bắn..." : "Giả lập Email ACB"}
             </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onOpenManualModal}
-            className="h-7 gap-1 text-xs"
-          >
-            <Plus className="size-3.5" />
-            Ghi giao dịch
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Custom Date Range Picker row when active */}
+      {/* Custom Date Range Picker row (locked to dd/mm/yyyy regardless of browser locale) */}
       {filters.preset === "custom" && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 p-2.5 text-xs">
           <span className="font-medium text-muted-foreground">Từ ngày:</span>
-          <Input
-            type="date"
+          <VnDatePicker
             value={filters.dateFrom}
-            onChange={(e) =>
-              onPatchFilters({ preset: "custom", dateFrom: e.target.value })
-            }
-            className="h-7 w-38 text-xs font-mono"
+            onChange={(iso) => onPatchFilters({ preset: "custom", dateFrom: iso })}
           />
           <span className="font-medium text-muted-foreground">Đến ngày:</span>
-          <Input
-            type="date"
+          <VnDatePicker
             value={filters.dateTo}
-            onChange={(e) =>
-              onPatchFilters({ preset: "custom", dateTo: e.target.value })
-            }
-            className="h-7 w-38 text-xs font-mono"
+            onChange={(iso) => onPatchFilters({ preset: "custom", dateTo: iso })}
           />
         </div>
       )}

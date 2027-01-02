@@ -1,13 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, Loader2, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import type {
   CashflowSummaryDto,
   TransactionItemDto,
 } from "@/lib/analytics/queries";
 import { formatVnd } from "@/lib/money";
+import {
+  clearAllClientCache,
+  getClientCache,
+  setClientCache,
+} from "@/lib/client-cache";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { getVnPresetRange, type DatePreset } from "@/lib/timezone";
 import { useAiDrawer } from "@/components/ai/ai-drawer-context";
@@ -20,16 +25,6 @@ import { SelectionSummaryBanner } from "@/components/dashboard/SelectionSummaryB
 import { TransactionFeed } from "@/components/dashboard/TransactionFeed";
 import { TransactionDetailDrawer } from "@/components/transactions/TransactionDetailDrawer";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 export interface DashboardInitialPayload {
   dbConfigured: boolean;
@@ -72,6 +67,32 @@ export interface DashboardInitialPayload {
   };
 }
 
+interface RangeCacheEntry {
+  filterRange: { dateFrom: string | null; dateTo: string | null };
+  kpiToday: CashflowSummaryDto;
+  inChangeVsYesterdayPercent: number | null;
+  outChangeVsYesterdayPercent: number | null;
+  items: TransactionItemDto[];
+  metadata: DashboardInitialPayload["metadata"];
+}
+
+function getRangeCacheKey(filters: Pick<DashboardFilterState, "preset" | "dateFrom" | "dateTo">): string {
+  if (filters.preset === "all") return "all";
+  if (filters.preset === "custom") {
+    return `custom:${filters.dateFrom}:${filters.dateTo}`;
+  }
+  return `preset:${filters.preset}`;
+}
+
+function normalizeSearchText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase();
+}
+
 export function DashboardClient({
   initialData,
 }: {
@@ -85,13 +106,6 @@ export function DashboardClient({
   const [simulating, setSimulating] = useState(false);
   const [selectedTx, setSelectedTx] = useState<TransactionItemDto | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
-
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualDirection, setManualDirection] = useState<"in" | "out">("in");
-  const [manualAmount, setManualAmount] = useState("");
-  const [manualSender, setManualSender] = useState("");
-  const [manualContent, setManualContent] = useState("");
-  const [manualSaving, setManualSaving] = useState(false);
 
   const [filters, setFilters] = useState<DashboardFilterState>({
     preset: "7d",
@@ -109,73 +123,211 @@ export function DashboardClient({
     filtersRef.current = filters;
   }, [filters]);
 
-  const fetchDashboardData = useCallback(
-    async (activeFilters: DashboardFilterState) => {
-      setLoading(true);
+  // Client-side shared SWR cache for 0ms preset & tab switching
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const metadataRef = useRef(initialData.metadata);
+  useEffect(() => {
+    metadataRef.current = data.metadata;
+  }, [data.metadata]);
+
+  useEffect(() => {
+    const key = "dashboard:preset:7d";
+    if (!getClientCache(key)) {
+      setClientCache<RangeCacheEntry>(key, {
+        filterRange: initialData.filterRange,
+        kpiToday: initialData.kpiToday,
+        inChangeVsYesterdayPercent: initialData.inChangeVsYesterdayPercent,
+        outChangeVsYesterdayPercent: initialData.outChangeVsYesterdayPercent,
+        items: initialData.items,
+        metadata: initialData.metadata,
+      });
+    }
+  }, [initialData]);
+
+  const fetchRangeData = useCallback(
+    async (
+      rangeFilters: Pick<DashboardFilterState, "preset" | "dateFrom" | "dateTo">,
+      options?: { silent?: boolean; forceRefresh?: boolean }
+    ) => {
+      const cacheKey = `dashboard:${getRangeCacheKey(rangeFilters)}`;
+      const cached = getClientCache<RangeCacheEntry>(cacheKey);
+
+      // Show cached data instantly while optionally revalidating in background
+      if (cached && !options?.forceRefresh) {
+        setData((prev) => ({
+          ...prev,
+          filterRange: cached.filterRange,
+          kpiToday: cached.kpiToday,
+          inChangeVsYesterdayPercent: cached.inChangeVsYesterdayPercent,
+          outChangeVsYesterdayPercent: cached.outChangeVsYesterdayPercent,
+          items: cached.items,
+          metadata: cached.metadata,
+        }));
+        if (options?.silent) return;
+      }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (!cached && !options?.silent) {
+        setLoading(true);
+      }
+
       try {
         const params = new URLSearchParams();
-        if (activeFilters.preset === "all") {
+        if (rangeFilters.preset === "all") {
           params.set("preset", "all");
-        } else if (activeFilters.preset === "custom") {
-          if (activeFilters.dateFrom)
-            params.set("dateFrom", activeFilters.dateFrom);
-          if (activeFilters.dateTo) params.set("dateTo", activeFilters.dateTo);
+        } else if (rangeFilters.preset === "custom") {
+          if (rangeFilters.dateFrom) params.set("dateFrom", rangeFilters.dateFrom);
+          if (rangeFilters.dateTo) params.set("dateTo", rangeFilters.dateTo);
         } else {
-          params.set("preset", activeFilters.preset);
+          params.set("preset", rangeFilters.preset);
         }
-
-        if (activeFilters.direction !== "all") {
-          params.set("direction", activeFilters.direction);
-        }
-        if (activeFilters.bankAccountId !== "all") {
-          params.set("bankAccountId", activeFilters.bankAccountId);
-        }
-        if (activeFilters.categoryId !== "all") {
-          params.set("categoryId", activeFilters.categoryId);
-        }
-        if (activeFilters.query.trim()) {
-          params.set("query", activeFilters.query.trim());
-        }
-        if (activeFilters.includeInternal) {
-          params.set("includeInternal", "true");
-        }
+        // Always include internal transfers in the cached range dataset so toggling is 0ms instant
+        params.set("includeInternal", "true");
+        params.set("limit", "500");
 
         const res = await fetch(`/api/transactions?${params.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         if (!res.ok) return;
         const json = await res.json();
 
-        setData((prev) => ({
-          ...prev,
-          dbConfigured: json.dbConfigured,
+        const entry: RangeCacheEntry = {
           filterRange: json.filterRange,
           kpiToday: json.kpiToday,
           inChangeVsYesterdayPercent: json.inChangeVsYesterdayPercent,
           outChangeVsYesterdayPercent: json.outChangeVsYesterdayPercent,
-          filteredSummary: json.filteredSummary,
           items: json.items,
-          metadata: json.metadata ?? prev.metadata,
-        }));
+          metadata: json.metadata ?? metadataRef.current,
+        };
+        setClientCache(cacheKey, entry);
+
+        // Only update visible state if user is still viewing this range
+        if (`dashboard:${getRangeCacheKey(filtersRef.current)}` === cacheKey) {
+          setData((prev) => ({
+            ...prev,
+            dbConfigured: json.dbConfigured,
+            filterRange: entry.filterRange,
+            kpiToday: entry.kpiToday,
+            inChangeVsYesterdayPercent: entry.inChangeVsYesterdayPercent,
+            outChangeVsYesterdayPercent: entry.outChangeVsYesterdayPercent,
+            items: entry.items,
+            metadata: json.metadata ?? prev.metadata,
+          }));
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          console.warn("[Dashboard] Fetch range failed:", err);
+        }
       } finally {
-        setLoading(false);
+        if (abortControllerRef.current === controller) {
+          setLoading(false);
+        }
       }
     },
     []
   );
 
-  // Debounced refresh on filter state changes (skip initial mount)
-  const isFirstRender = useRef(true);
-  useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
-      return;
+  // Instant 0ms client-side filtering & exact BigInt VND summation for direction, account, category, search & internal toggle
+  const { visibleItems, visibleSummary } = useMemo(() => {
+    const qRaw = filters.query.trim();
+    const qNorm = normalizeSearchText(qRaw);
+    const qDigits = qRaw.replace(/[^0-9]/g, "");
+
+    const filtered = data.items.filter((tx) => {
+      if (!filters.includeInternal && tx.isInternalTransfer) return false;
+      if (tx.isExcluded) return false;
+      if (filters.direction !== "all" && tx.direction !== filters.direction) {
+        return false;
+      }
+      if (
+        filters.bankAccountId !== "all" &&
+        tx.bankAccountId !== filters.bankAccountId
+      ) {
+        return false;
+      }
+      if (
+        filters.categoryId !== "all" &&
+        tx.categoryId !== filters.categoryId
+      ) {
+        return false;
+      }
+      if (qNorm) {
+        const haystack = normalizeSearchText(
+          [
+            tx.counterpartyDisplayName,
+            tx.counterpartyRaw,
+            tx.cleanContent,
+            tx.rawContent,
+            tx.referenceCode,
+            tx.personalNote,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
+        const matchesText = haystack.includes(qNorm);
+        const matchesAmount = qDigits.length >= 3 && tx.amountVnd.includes(qDigits);
+        if (!matchesText && !matchesAmount) return false;
+      }
+      return true;
+    });
+
+    let totalIn = 0n;
+    let totalOut = 0n;
+    let inCount = 0;
+    let outCount = 0;
+
+    for (const tx of filtered) {
+      const amt = BigInt(tx.amountVnd);
+      if (tx.direction === "in") {
+        totalIn += amt;
+        inCount += 1;
+      } else {
+        totalOut += amt;
+        outCount += 1;
+      }
     }
-    const timer = setTimeout(() => {
-      void fetchDashboardData(filters);
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [filters, fetchDashboardData]);
+
+    const net = totalIn - totalOut;
+
+    return {
+      visibleItems: filtered,
+      visibleSummary: {
+        totalInVnd: totalIn.toString(),
+        totalOutVnd: totalOut.toString(),
+        netVnd: net.toString(),
+        totalInFormatted: formatVnd(totalIn, { showSign: true }),
+        totalOutFormatted: formatVnd(-totalOut),
+        netFormatted: formatVnd(net, { showSign: true }),
+        inCount,
+        outCount,
+        totalCount: inCount + outCount,
+      },
+    };
+  }, [
+    data.items,
+    filters.direction,
+    filters.bankAccountId,
+    filters.categoryId,
+    filters.query,
+    filters.includeInternal,
+  ]);
+
+  // Fetch only when the date range actually changes (never on direction/category/search clicks!)
+  const rangeKey = getRangeCacheKey(filters);
+  const lastFetchedRangeKeyRef = useRef<string>("preset:7d");
+  useEffect(() => {
+    if (rangeKey === lastFetchedRangeKeyRef.current) return;
+    lastFetchedRangeKeyRef.current = rangeKey;
+    void fetchRangeData({
+      preset: filters.preset,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+    });
+  }, [rangeKey, filters.preset, filters.dateFrom, filters.dateTo, fetchRangeData]);
 
   // Supabase Realtime subscription on `transactions` INSERT
   useEffect(() => {
@@ -215,7 +367,8 @@ export function DashboardClient({
               : `💸 ${formattedAmt} • ${sender}`
           );
 
-          void fetchDashboardData(filtersRef.current);
+          clearAllClientCache();
+          void fetchRangeData(filtersRef.current, { forceRefresh: true });
         }
       )
       .subscribe();
@@ -223,7 +376,7 @@ export function DashboardClient({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [fetchDashboardData]);
+  }, [fetchRangeData]);
 
   function handlePresetChange(preset: DatePreset | "custom" | "all") {
     if (preset === "all") {
@@ -276,7 +429,7 @@ export function DashboardClient({
     const targetCat = data.metadata.categories.find(
       (c) => c.id === newCategoryId
     );
-    // Optimistic UI update
+    // Optimistic UI update (also invalidates cache so switches stay accurate)
     setData((prev) => ({
       ...prev,
       items: prev.items.map((item) =>
@@ -290,6 +443,7 @@ export function DashboardClient({
           : item
       ),
     }));
+    clearAllClientCache();
 
     try {
       const res = await fetch(`/api/transactions/${txId}`, {
@@ -301,7 +455,7 @@ export function DashboardClient({
       toast.success(`Đã gắn nhãn: ${targetCat?.name ?? "Danh mục mới"}`);
     } catch {
       toast.error("Không thể đổi danh mục");
-      void fetchDashboardData(filters);
+      void fetchRangeData(filters, { forceRefresh: true });
     }
   }
 
@@ -321,45 +475,14 @@ export function DashboardClient({
       toast.success(
         `Đã bắn Email ACB ONE mẫu (${json.duplicate ? "Trùng lặp" : "Giao dịch mới"})`
       );
-      await fetchDashboardData(filters);
+      clearAllClientCache();
+      await fetchRangeData(filters, { forceRefresh: true });
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Lỗi mô phỏng Email ACB"
       );
     } finally {
       setSimulating(false);
-    }
-  }
-
-  async function handleCreateManualTx(e: React.FormEvent) {
-    e.preventDefault();
-    if (!manualAmount.trim() || !manualContent.trim()) return;
-    setManualSaving(true);
-    try {
-      const res = await fetch("/api/transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          direction: manualDirection,
-          amountVnd: manualAmount,
-          counterpartyRaw: manualSender || undefined,
-          rawContent: manualContent,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Không thể tạo giao dịch");
-      }
-      toast.success("Đã ghi nhận giao dịch mới");
-      setManualOpen(false);
-      setManualAmount("");
-      setManualSender("");
-      setManualContent("");
-      await fetchDashboardData(filters);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Lỗi tạo giao dịch");
-    } finally {
-      setManualSaving(false);
     }
   }
 
@@ -379,7 +502,11 @@ export function DashboardClient({
 
         <Button
           type="button"
-          onClick={() => openDrawer("Hôm nay tổng tiền vào/ra là bao nhiêu và gồm những ai?")}
+          onClick={() =>
+            openDrawer(
+              "Hôm nay tổng tiền vào/ra là bao nhiêu và gồm những ai?"
+            )
+          }
           className="self-start sm:self-auto gap-2 shadow-sm"
         >
           <Sparkles className="size-4" />
@@ -425,7 +552,6 @@ export function DashboardClient({
         onPresetChange={handlePresetChange}
         onPatchFilters={handlePatchFilters}
         onResetFilters={handleResetFilters}
-        onOpenManualModal={() => setManualOpen(true)}
         onSimulateAcbWebhook={handleSimulateAcbWebhook}
       />
 
@@ -433,13 +559,13 @@ export function DashboardClient({
       <SelectionSummaryBanner
         dateFrom={data.filterRange.dateFrom}
         dateTo={data.filterRange.dateTo}
-        summary={data.filteredSummary}
+        summary={visibleSummary}
         activeQuery={filters.query}
       />
 
       {/* Daily-Grouped Transaction Feed */}
       <TransactionFeed
-        items={data.items}
+        items={visibleItems}
         categories={data.metadata.categories}
         loading={loading}
         onSelectTransaction={(tx) => {
@@ -455,85 +581,11 @@ export function DashboardClient({
         open={detailOpen}
         onOpenChange={setDetailOpen}
         categories={data.metadata.categories}
-        onUpdated={() => void fetchDashboardData(filters)}
+        onUpdated={() => {
+          clearAllClientCache();
+          void fetchRangeData(filters, { forceRefresh: true });
+        }}
       />
-
-      {/* Manual Transaction Creation Dialog */}
-      <Dialog open={manualOpen} onOpenChange={setManualOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Ghi nhận giao dịch thủ công</DialogTitle>
-            <DialogDescription>
-              Bổ sung nhanh khoản thu/chi ngoài email hoặc điều chỉnh đối soát.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateManualTx} className="space-y-3.5">
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={manualDirection === "in" ? "default" : "outline"}
-                onClick={() => setManualDirection("in")}
-              >
-                Tiền vào (+)
-              </Button>
-              <Button
-                type="button"
-                variant={manualDirection === "out" ? "default" : "outline"}
-                onClick={() => setManualDirection("out")}
-              >
-                Tiền ra (-)
-              </Button>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="manual-amount">Số tiền (VND)</Label>
-              <Input
-                id="manual-amount"
-                placeholder="VD: 500000 hoặc 1.250.000"
-                value={manualAmount}
-                onChange={(e) => setManualAmount(e.target.value)}
-                required
-                className="font-mono"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="manual-sender">Người gửi / Người nhận</Label>
-              <Input
-                id="manual-sender"
-                placeholder="VD: NGUYEN VAN MINH"
-                value={manualSender}
-                onChange={(e) => setManualSender(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="manual-content">Nội dung giao dịch</Label>
-              <Input
-                id="manual-content"
-                placeholder="VD: Thanh toán tiền hàng đợt 2"
-                value={manualContent}
-                onChange={(e) => setManualContent(e.target.value)}
-                required
-              />
-            </div>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setManualOpen(false)}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" disabled={manualSaving}>
-                {manualSaving && <Loader2 className="size-3.5 animate-spin" />}
-                Lưu giao dịch
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

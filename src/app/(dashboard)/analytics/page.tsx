@@ -11,6 +11,8 @@ import type { DatePreset } from "@/lib/timezone";
 import { useAiDrawer } from "@/components/ai/ai-drawer-context";
 import { CategoryBreakdownChart } from "@/components/charts/CategoryBreakdownChart";
 import { DailyCashflowChart } from "@/components/charts/DailyCashflowChart";
+import { formatIsoToVnDate } from "@/components/dashboard/VnDatePicker";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -50,11 +52,16 @@ export default function AnalyticsPage() {
   const [granularity, setGranularity] = useState<"day" | "week" | "month">(
     "day"
   );
-  const [data, setData] = useState<AnalyticsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = `analytics:${preset}:${granularity}`;
+  const [data, setData] = useState<AnalyticsResponse | null>(
+    () => getClientCache<AnalyticsResponse>(cacheKey) ?? null
+  );
+  const [loading, setLoading] = useState(() => !getClientCache(cacheKey));
 
   useEffect(() => {
     let cancelled = false;
+    const key = `analytics:${preset}:${granularity}`;
+
     async function run() {
       const res = await fetch(
         `/api/analytics?preset=${preset}&granularity=${granularity}`,
@@ -62,6 +69,7 @@ export default function AnalyticsPage() {
       );
       if (!cancelled && res.ok) {
         const json = (await res.json()) as AnalyticsResponse;
+        setClientCache(key, json);
         setData(json);
         setLoading(false);
       } else if (!cancelled) {
@@ -73,6 +81,28 @@ export default function AnalyticsPage() {
       cancelled = true;
     };
   }, [preset, granularity]);
+
+  function handleSelectPreset(nextPreset: DatePreset) {
+    setPreset(nextPreset);
+    const cached = getClientCache<AnalyticsResponse>(`analytics:${nextPreset}:${granularity}`);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+  }
+
+  function handleSelectGranularity(nextGranularity: "day" | "week" | "month") {
+    setGranularity(nextGranularity);
+    const cached = getClientCache<AnalyticsResponse>(`analytics:${preset}:${nextGranularity}`);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -109,7 +139,7 @@ export default function AnalyticsPage() {
               key={p.key}
               size="sm"
               variant={preset === p.key ? "default" : "outline"}
-              onClick={() => setPreset(p.key)}
+              onClick={() => handleSelectPreset(p.key)}
               className="h-7 text-xs"
             >
               {p.label}
@@ -128,7 +158,7 @@ export default function AnalyticsPage() {
             <button
               key={g.key}
               type="button"
-              onClick={() => setGranularity(g.key)}
+              onClick={() => handleSelectGranularity(g.key)}
               className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 granularity === g.key
                   ? "bg-background text-foreground shadow-2xs"
@@ -147,7 +177,7 @@ export default function AnalyticsPage() {
           <Card>
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">
-                Tổng thu kỳ chọn ({data.dateFrom} → {data.dateTo})
+                Tổng thu kỳ chọn ({formatIsoToVnDate(data.dateFrom)} → {formatIsoToVnDate(data.dateTo)})
               </p>
               <p className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {data.summary.totalInFormatted}
@@ -161,7 +191,7 @@ export default function AnalyticsPage() {
           <Card>
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">
-                Tổng chi kỳ chọn ({data.dateFrom} → {data.dateTo})
+                Tổng chi kỳ chọn ({formatIsoToVnDate(data.dateFrom)} → {formatIsoToVnDate(data.dateTo)})
               </p>
               <p className="mt-1 font-mono text-xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
                 {data.summary.totalOutFormatted}

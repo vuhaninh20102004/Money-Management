@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -15,6 +15,7 @@ import type {
   TransactionItemDto,
 } from "@/lib/analytics/queries";
 import { formatVnDateTime } from "@/lib/timezone";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { useAiDrawer } from "@/components/ai/ai-drawer-context";
 import { AliasDialog } from "@/components/transactions/AliasDialog";
 import { Badge } from "@/components/ui/badge";
@@ -42,11 +43,17 @@ export default function PeoplePage() {
   const [preset, setPreset] = useState<"30d" | "this_month" | "all">("all");
   const [direction, setDirection] = useState<"all" | "in" | "out">("all");
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<CounterpartyStatDto[]>([]);
+  const initialCache = getClientCache<{
+    items: CounterpartyStatDto[];
+    categories: Array<{ id: string; name: string }>;
+  }>("people:all:all");
+  const [rawItems, setRawItems] = useState<CounterpartyStatDto[]>(
+    () => initialCache?.items ?? []
+  );
   const [categories, setCategories] = useState<
     Array<{ id: string; name: string }>
-  >([]);
-  const [loading, setLoading] = useState(true);
+  >(() => initialCache?.categories ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
 
   const [selectedPerson, setSelectedPerson] =
     useState<CounterpartyStatDto | null>(null);
@@ -59,33 +66,93 @@ export default function PeoplePage() {
     null
   );
 
-  const loadPeople = useCallback(async () => {
-    setLoading(true);
-    try {
+  const fetchAndCachePeople = useCallback(
+    async (targetPreset: "30d" | "this_month" | "all", targetDirection: "all" | "in" | "out") => {
+      const key = `people:${targetPreset}:${targetDirection}`;
       const params = new URLSearchParams();
-      params.set("preset", preset);
-      if (direction !== "all") params.set("direction", direction);
-      if (query.trim()) params.set("query", query.trim());
+      params.set("preset", targetPreset);
+      if (targetDirection !== "all") params.set("direction", targetDirection);
 
       const res = await fetch(`/api/people?${params.toString()}`, {
         cache: "no-store",
       });
-      if (res.ok) {
-        const json = await res.json();
-        setItems(json.items ?? []);
-        setCategories(json.categories ?? []);
+      if (!res.ok) return null;
+      const json = await res.json();
+      const payload = {
+        items: (json.items ?? []) as CounterpartyStatDto[],
+        categories: (json.categories ?? []) as Array<{ id: string; name: string }>,
+      };
+      setClientCache(key, payload);
+      return payload;
+    },
+    []
+  );
+
+  const loadPeople = useCallback(async () => {
+    try {
+      const payload = await fetchAndCachePeople(preset, direction);
+      if (payload) {
+        setRawItems(payload.items);
+        setCategories(payload.categories);
       }
     } finally {
       setLoading(false);
     }
-  }, [preset, direction, query]);
+  }, [fetchAndCachePeople, preset, direction]);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      void loadPeople();
-    }, 180);
-    return () => clearTimeout(t);
-  }, [loadPeople]);
+    let cancelled = false;
+    async function run() {
+      try {
+        const payload = await fetchAndCachePeople(preset, direction);
+        if (!cancelled && payload) {
+          setRawItems(payload.items);
+          setCategories(payload.categories);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAndCachePeople, preset, direction]);
+
+  function applyPeopleCacheOrLoad(
+    nextPreset: "30d" | "this_month" | "all",
+    nextDirection: "all" | "in" | "out"
+  ) {
+    const cached = getClientCache<{
+      items: CounterpartyStatDto[];
+      categories: Array<{ id: string; name: string }>;
+    }>(`people:${nextPreset}:${nextDirection}`);
+    if (cached) {
+      setRawItems(cached.items);
+      setCategories(cached.categories);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+  }
+
+  // Instant 0ms client-side search filter for counterparties
+  const items = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rawItems;
+    const qNorm = q
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d");
+    return rawItems.filter((p) => {
+      const nameNorm = `${p.displayName} ${p.normalizedKey ?? ""} ${p.notes ?? ""}`
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d");
+      return nameNorm.includes(qNorm);
+    });
+  }, [rawItems, query]);
 
   async function handleInspectHistory(person: CounterpartyStatDto) {
     setSelectedPerson(person);
@@ -160,7 +227,10 @@ export default function PeoplePage() {
               <button
                 key={d.key}
                 type="button"
-                onClick={() => setDirection(d.key)}
+                onClick={() => {
+                setDirection(d.key);
+                applyPeopleCacheOrLoad(preset, d.key);
+              }}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                   direction === d.key
                     ? "bg-background text-foreground shadow-2xs"
@@ -184,7 +254,10 @@ export default function PeoplePage() {
                 key={p.key}
                 size="sm"
                 variant={preset === p.key ? "default" : "outline"}
-                onClick={() => setPreset(p.key)}
+                onClick={() => {
+                setPreset(p.key);
+                applyPeopleCacheOrLoad(p.key, direction);
+              }}
                 className="h-7 text-xs"
               >
                 {p.label}

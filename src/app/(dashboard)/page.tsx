@@ -78,8 +78,8 @@ async function loadInitialDashboardData(): Promise<DashboardInitialPayload> {
       getTransactionsWithSummary({
         dateFrom: defaultRange.dateFrom,
         dateTo: defaultRange.dateTo,
-        includeInternal: false,
-        limit: 200,
+        includeInternal: true,
+        limit: 500,
       }),
       getFilterMetadata(),
     ]);

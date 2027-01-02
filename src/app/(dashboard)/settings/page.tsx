@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatVnDateTime } from "@/lib/timezone";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -78,7 +79,9 @@ interface SettingsData {
 }
 
 export default function SettingsPage() {
-  const [data, setData] = useState<SettingsData | null>(null);
+  const [data, setData] = useState<SettingsData | null>(
+    () => getClientCache<SettingsData>("settings:main") ?? null
+  );
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   // Account form
@@ -112,6 +115,7 @@ export default function SettingsPage() {
     const res = await fetch("/api/settings", { cache: "no-store" });
     if (res.ok) {
       const json = (await res.json()) as SettingsData;
+      setClientCache("settings:main", json);
       setData(json);
       setRuleCategoryId((prev) => prev || json.categories[0]?.id || "");
     }
@@ -123,6 +127,7 @@ export default function SettingsPage() {
       const res = await fetch("/api/settings", { cache: "no-store" });
       if (!cancelled && res.ok) {
         const json = (await res.json()) as SettingsData;
+        setClientCache("settings:main", json);
         setData(json);
         setRuleCategoryId((prev) => prev || json.categories[0]?.id || "");
       }

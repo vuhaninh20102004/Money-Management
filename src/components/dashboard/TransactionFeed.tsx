@@ -108,16 +108,15 @@ export function TransactionFeed({
           Không có giao dịch nào khớp bộ lọc hiện tại
         </h3>
         <p className="mt-1 max-w-md text-xs text-muted-foreground">
-          Thử mở rộng khoảng ngày, xóa từ khóa tìm kiếm, hoặc bấm nút{" "}
-          <strong>Giả lập Email ACB</strong> trên thanh công cụ để bắn thử biến động
-          số dư trực tiếp.
+          Thử mở rộng khoảng ngày hoặc xóa từ khóa tìm kiếm để xem các giao dịch
+          khác.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className={`space-y-4 transition-opacity duration-150 ${loading ? "opacity-70" : "opacity-100"}`}>
       {groupedDays.map((group) => (
         <div
           key={group.dateKey}
@@ -185,7 +184,7 @@ export function TransactionFeed({
 
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-sm truncate max-w-[240px] sm:max-w-md">
+                        <span className="font-semibold text-sm line-clamp-2 break-words sm:line-clamp-none sm:truncate sm:max-w-md">
                           {senderTitle}
                         </span>
 
@@ -228,16 +227,16 @@ export function TransactionFeed({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono text-[11px]">
+                      <div className="flex flex-col gap-0.5 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+                        <span className="font-mono text-[11px] shrink-0">
                           {formatVnTime(tx.occurredAt)}
                         </span>
-                        <span>•</span>
-                        <span className="truncate max-w-xs sm:max-w-lg">
+                        <span className="hidden sm:inline">•</span>
+                        <span className="line-clamp-3 break-words sm:line-clamp-none sm:truncate sm:max-w-lg">
                           {tx.cleanContent || tx.rawContent}
                         </span>
                         {tx.personalNote && (
-                          <span className="inline-flex items-center gap-1 rounded bg-accent px-1.5 py-0.5 text-[11px] text-accent-foreground">
+                          <span className="inline-flex w-fit items-center gap-1 rounded bg-accent px-1.5 py-0.5 text-[11px] text-accent-foreground">
                             <StickyNote className="size-2.5" />
                             {tx.personalNote}
                           </span>
